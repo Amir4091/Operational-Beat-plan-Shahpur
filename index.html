@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shahpur Operational Area Finder</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17212b;background:#f3f6fa}
+*{box-sizing:border-box}
+body{margin:0}
+.top{background:#123b5d;color:#fff;padding:15px 16px}
+h1{font-size:19px;margin:0 0 3px}
+.sub{font-size:12px;opacity:.86}
+main{max-width:1100px;margin:auto;padding:10px;display:grid;gap:10px}
+.panel{background:#fff;border:1px solid #dce4ec;border-radius:13px;padding:12px;box-shadow:0 2px 8px #18334d0a}
+label{font-size:13px;font-weight:650}
+.muted{color:#647485;font-size:12px;line-height:1.45}
+input[type=file]{width:100%;margin-top:7px;font:inherit;font-size:13px}
+button{border:0;border-radius:9px;background:#1267a5;color:white;padding:12px;font:inherit;font-weight:700;width:100%;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.secondary{background:#e8f0f6;color:#174966}
+button.active-mode{background:#13834a;color:#fff}
+.actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}
+.checkgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+.check{display:flex;align-items:center;gap:8px;background:#f4f7fa;border:1px solid #e0e7ee;border-radius:9px;padding:9px;font-size:12px;font-weight:600;cursor:pointer}
+.check input{width:18px;height:18px;accent-color:#1267a5;flex-shrink:0}
+#map{height:46vh;min-height:300px;border-radius:10px;z-index:1}
+.status{padding:10px;border-radius:10px;background:#eef4f8;margin-top:9px;font-size:13px}
+.status.good{background:#e8f7ee;color:#145b32}
+.status.warn{background:#fff4df;color:#744900}
+.status.bad{background:#fdecec;color:#842323}
+.results{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.resultcard{border:1px solid #e0e7ee;border-radius:10px;padding:10px;min-width:0}
+.resultcard .k{font-size:11px;color:#657587;margin-bottom:4px}
+.resultcard .v{font-size:14px;font-weight:750;overflow-wrap:anywhere}
+.resultcard .d{font-size:11px;color:#66788a;margin-top:3px}
+.title2{font-size:14px;font-weight:750}
+details{margin-top:8px}
+summary{font-size:12px;font-weight:650;color:#1267a5;cursor:pointer}
+@media(max-width:640px){
+  .actions{grid-template-columns:1fr}
+  .checkgrid,.results{grid-template-columns:1fr 1fr}
+  #map{height:43vh}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Shahpur Operational Area Finder</h1>
+  <div class="sub">GPS-based sanitation beats, loader beats and attendance point locator</div>
+</header>
+<main>
+<section class="panel">
+  <div id="fileInfo" class="muted">Loading operational-beats-shahpur.geojson from repository…</div>
+  <details>
+    <summary>Upload / override GeoJSON file manually</summary>
+    <div style="margin-top:8px">
+      <label for="geoFile">Select alternative GeoJSON file</label>
+      <input id="geoFile" type="file" accept=".geojson,.json,application/geo+json,application/json">
+    </div>
+  </details>
+  <div class="actions">
+    <button id="locateBtn" disabled>Find my current location</button>
+    <button id="watchBtn" class="secondary" disabled>Start live tracking</button>
+    <button id="inspectBtn" class="secondary" disabled>Tap map to inspect: OFF</button>
+  </div>
+  <div id="status" class="status warn" aria-live="polite">Loading GeoJSON data…</div>
+</section>
+
+<section class="panel">
+  <div class="title2">Show / hide information</div>
+  <div class="muted">Tick the checkboxes to show or hide each layer and its result below.</div>
+  <div class="checkgrid">
+    <label class="check"><input type="checkbox" id="showSan" checked> Sanitation beat</label>
+    <label class="check"><input type="checkbox" id="showLoader" checked> Loader rickshaw beat</label>
+    <label class="check"><input type="checkbox" id="showAttend" checked> Nearest attendance point</label>
+    <label class="check"><input type="checkbox" id="showArea" checked> UC / Ward area</label>
+    <label class="check"><input type="checkbox" id="showTehsil" checked> Tehsil boundary</label>
+  </div>
+  <div class="results" id="results">
+    <div class="resultcard" data-result="area"><div class="k">CURRENT UC / WARD</div><div class="v" id="areaVal">—</div></div>
+    <div class="resultcard" data-result="san"><div class="k">CURRENT SANITATION BEAT</div><div class="v" id="sanVal">—</div><div class="d" id="sanDetail"></div></div>
+    <div class="resultcard" data-result="loader"><div class="k">CURRENT LOADER RICKSHAW BEAT</div><div class="v" id="loaderVal">—</div><div class="d" id="loaderDetail"></div></div>
+    <div class="resultcard" data-result="attend"><div class="k">NEAREST ATTENDANCE POINT</div><div class="v" id="attVal">—</div><div class="d" id="attDetail"></div></div>
+    <div class="resultcard" data-result="tehsil"><div class="k">TEHSIL</div><div class="v" id="tehsilVal">Shahpur</div></div>
+    <div class="resultcard"><div class="k" id="coordLabel">GPS LOCATION / ACCURACY</div><div class="v" id="gpsVal">—</div></div>
+  </div>
+</section>
+
+<section class="panel" style="padding:7px"><div id="map"></div></section>
+
+<section class="panel">
+  <div class="title2">How it works</div>
+  <div class="muted">The app automatically loads <code>operational-beats-shahpur.geojson</code> from your repository and checks your GPS coordinates (or a tapped map point) against the polygons to identify your sanitation beat, loader rickshaw beat, UC/ward area, and nearest attendance point.</div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+<script>
+const DEFAULT_GEOJSON_PATH = './Operationap beat plan Shahpur.geojson';
+
+const map = L.map('map').setView([32.28, 72.47], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 20,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let allFeatures = [];
+let layers = {};
+let userMarker = null;
+let accuracyCircle = null;
+let nearestLine = null;
+let watchId = null;
+let lastPos = null;
+let inspectMode = false;
+
+const $ = id => document.getElementById(id);
+const checkIds = ['showSan', 'showLoader', 'showAttend', 'showArea', 'showTehsil'];
+
+function status(msg, kind = 'warn') {
+  $('status').className = 'status ' + kind;
+  $('status').textContent = msg;
+}
+
+function layerOf(f) {
+  return f.properties?.layer || 'unknown';
+}
+
+function isPolygonFeature(f) {
+  const t = f?.geometry?.type;
+  return t === 'Polygon' || t === 'MultiPolygon';
+}
+
+function safePointInPolygon(pt, feature) {
+  if (!isPolygonFeature(feature)) return false;
+  try {
+    return turf.booleanPointInPolygon(pt, feature);
+  } catch (e) {
+    return false;
+  }
+}
+
+function visibleFor(f) {
+  const l = layerOf(f);
+  if (l === 'sanitation_beat') return $('showSan').checked;
+  if (l === 'loader_rickshaw_beat') return $('showLoader').checked;
+  if (l === 'attendance_point') return $('showAttend').checked;
+  if (l === 'uc_area' || l === 'ward_area' || l === 'area') return $('showArea').checked;
+  if (l === 'tehsil_boundary') return $('showTehsil').checked;
+  return true;
+}
+
+function syncCardVisibility() {
+  setCard('area', $('showArea').checked);
+  setCard('san', $('showSan').checked);
+  setCard('loader', $('showLoader').checked);
+  setCard('attend', $('showAttend').checked);
+  setCard('tehsil', $('showTehsil').checked);
+}
+
+function redrawLayers() {
+  Object.values(layers).forEach(l => map.removeLayer(l));
+  layers = {};
+
+  const styles = {
+    tehsil_boundary: { color: '#333', weight: 3, dashArray: '7 5', fillOpacity: 0 },
+    uc_area: { color: '#6b4c9a', weight: 1.5, dashArray: '4 4', fillColor: '#8e6cc2', fillOpacity: 0.06 },
+    ward_area: { color: '#6b4c9a', weight: 1.5, dashArray: '4 4', fillColor: '#8e6cc2', fillOpacity: 0.06 },
+    area: { color: '#6b4c9a', weight: 1.5, dashArray: '4 4', fillColor: '#8e6cc2', fillOpacity: 0.06 },
+    sanitation_beat: { color: '#1769aa', weight: 1.6, fillColor: '#3d91d0', fillOpacity: 0.15 },
+    loader_rickshaw_beat: { color: '#c46a12', weight: 1.7, fillColor: '#f0a34a', fillOpacity: 0.13 }
+  };
+
+  ['tehsil_boundary', 'uc_area', 'ward_area', 'area', 'sanitation_beat', 'loader_rickshaw_beat'].forEach(type => {
+    const fs = allFeatures.filter(f => layerOf(f) === type && visibleFor(f));
+    if (!fs.length) return;
+    layers[type] = L.geoJSON({ type: 'FeatureCollection', features: fs }, {
+      style: styles[type],
+      pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+        radius: 5, color: '#13834a', fillColor: '#27b66c', fillOpacity: 0.9, weight: 1
+      }),
+      onEachFeature: (f, l) => {
+        const p = f.properties || {};
+        const title = p.beat_name || p.name || p.area_name || p.uc_name || p.ward_name || p.tehsil_name || 'Map feature';
+        l.bindTooltip(title, { sticky: true });
+      }
+    }).addTo(map);
+  });
+
+  const pts = allFeatures.filter(f => layerOf(f) === 'attendance_point' && visibleFor(f));
+  if (pts.length) {
+    layers.attendance_point = L.geoJSON({ type: 'FeatureCollection', features: pts }, {
+      pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+        radius: 5, color: '#087b43', fillColor: '#27b66c', fillOpacity: 0.92, weight: 1.2
+      }),
+      onEachFeature: (f, l) => {
+        const p = f.properties || {};
+        const label = p.area_name ? `${p.name || 'Attendance point'} (${p.area_name})` : (p.name || 'Attendance point');
+        l.bindTooltip(label);
+      }
+    }).addTo(map);
+  }
+
+  if (lastPos) updateResults(lastPos, false);
+}
+
+function setCard(key, show) {
+  const el = document.querySelector(`[data-result="${key}"]`);
+  if (el) el.style.display = show ? 'block' : 'none';
+}
+
+function write(id, val) {
+  $(id).textContent = val || 'Not found';
+}
+
+function formatAssignment(p) {
+  const parts = [];
+  if (typeof p.assigned === 'boolean') parts.push(p.assigned ? 'Assigned' : 'Unassigned');
+  if (p.assignment) parts.push(p.assignment);
+  return parts.join(' · ');
+}
+
+function getFeatureCenterCoords(f) {
+  try {
+    if (f.geometry?.type === 'Point') return f.geometry.coordinates;
+    return turf.pointOnFeature(f).geometry.coordinates;
+  } catch (e) {
+    return null;
+  }
+}
+
+function updateResults(pos, pan = true) {
+  lastPos = pos;
+  const lat = pos.coords.latitude;
+  const lon = pos.coords.longitude;
+  const acc = pos.coords.accuracy;
+  const isSimulated = Boolean(pos.isSimulated);
+  const pt = turf.point([lon, lat]);
+
+  const sanitation = allFeatures.filter(f => layerOf(f) === 'sanitation_beat' && safePointInPolygon(pt, f));
+  const loaders = allFeatures.filter(f => layerOf(f) === 'loader_rickshaw_beat' && safePointInPolygon(pt, f));
+
+  // Check dedicated area layers first, then fall back to area/uc/ward attributes on matching polygons
+  const matchingPolygons = allFeatures.filter(f => safePointInPolygon(pt, f));
+  const areaNames = [
+    ...new Set(
+      matchingPolygons
+        .map(f => f.properties?.area_name || f.properties?.uc_name || f.properties?.ward_name)
+        .filter(Boolean)
+    )
+  ];
+
+  const tehsilPolygons = allFeatures.filter(f => layerOf(f) === 'tehsil_boundary' && isPolygonFeature(f));
+  const matchingTehsil = tehsilPolygons.find(f => safePointInPolygon(pt, f)) || tehsilPolygons[0];
+
+  let nearest = null;
+  let nearestKm = Infinity;
+  let nearestCoords = null;
+
+  allFeatures.filter(f => layerOf(f) === 'attendance_point').forEach(f => {
+    const coords = getFeatureCenterCoords(f);
+    if (!coords) return;
+    const km = turf.distance(pt, turf.point(coords), { units: 'kilometers' });
+    if (km < nearestKm) {
+      nearestKm = km;
+      nearest = f;
+      nearestCoords = coords;
+    }
+  });
+
+  write('areaVal', areaNames.join(' | ') || 'No mapped UC/ward polygon at this location');
+  write('sanVal', sanitation.map(f => f.properties?.beat_name).filter(Boolean).join(' | ') || 'Outside sanitation beat polygons');
+  write('sanDetail', sanitation.map(f => formatAssignment(f.properties || {})).filter(Boolean).join(' | '));
+  write('loaderVal', loaders.map(f => f.properties?.beat_name).filter(Boolean).join(' | ') || 'Outside loader beat polygons');
+  write('loaderDetail', loaders.map(f => formatAssignment(f.properties || {})).filter(Boolean).join(' | '));
+
+  write('attVal', nearest?.properties?.name || 'No attendance points found');
+  if (nearest) {
+    const details = [];
+    if (nearest.properties?.area_name) details.push(nearest.properties.area_name);
+    details.push(`${Math.round(nearestKm * 1000)} m away`);
+    if (nearest.properties?.loader_rickshaw_beat) details.push(nearest.properties.loader_rickshaw_beat);
+    write('attDetail', details.join(' · '));
+  } else {
+    write('attDetail', '');
+  }
+
+  write('tehsilVal', matchingTehsil?.properties?.tehsil_name || 'Shahpur');
+
+  const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  $('coordLabel').textContent = isSimulated ? 'INSPECTED MAP POINT' : 'GPS LOCATION / ACCURACY';
+  write('gpsVal', isSimulated
+    ? `${lat.toFixed(6)}, ${lon.toFixed(6)} · Map tap (${timeStr})`
+    : `${lat.toFixed(6)}, ${lon.toFixed(6)} · ±${Math.round(acc)} m (${timeStr})`
+  );
+
+  syncCardVisibility();
+
+  if (userMarker) map.removeLayer(userMarker);
+  if (accuracyCircle) map.removeLayer(accuracyCircle);
+  if (nearestLine) map.removeLayer(nearestLine);
+
+  userMarker = L.marker([lat, lon]).addTo(map).bindPopup(
+    isSimulated ? 'Inspected map location' : 'Your current GPS location'
+  );
+
+  if (!isSimulated && acc) {
+    accuracyCircle = L.circle([lat, lon], {
+      radius: acc, color: '#155f9a', weight: 1, fillOpacity: 0.07
+    }).addTo(map);
+  }
+
+  if (nearestCoords && $('showAttend').checked) {
+    nearestLine = L.polyline([[lat, lon], [nearestCoords[1], nearestCoords[0]]], {
+      color: '#087b43', weight: 2, dashArray: '5 5', opacity: 0.85
+    }).addTo(map);
+  }
+
+  if (pan) map.setView([lat, lon], Math.max(map.getZoom(), 15));
+
+  const inTehsil = tehsilPolygons.length ? tehsilPolygons.some(f => safePointInPolygon(pt, f)) : true;
+  if (isSimulated) {
+    status(
+      inTehsil
+        ? 'Showing operational details for tapped map point.'
+        : 'Tapped point is outside the Shahpur tehsil boundary.',
+      inTehsil ? 'good' : 'warn'
+    );
+  } else {
+    status(
+      inTehsil
+        ? 'GPS location detected. Matching operational beats are shown below.'
+        : 'GPS location is outside the Shahpur tehsil boundary.',
+      inTehsil ? 'good' : 'warn'
+    );
+  }
+}
+
+function geoError(e) {
+  const m = {
+    1: 'Location permission denied. Allow location access in browser settings.',
+    2: 'GPS position unavailable. Try moving outdoors.',
+    3: 'GPS timed out. Please try again.'
+  };
+  status(m[e.code] || 'Could not get GPS location.', 'bad');
+}
+
+function locate() {
+  if (!navigator.geolocation) return status('This browser does not support GPS.', 'bad');
+  status('Getting your GPS location…');
+  navigator.geolocation.getCurrentPosition(
+    p => updateResults(p),
+    geoError,
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 3000 }
+  );
+}
+
+function loadGeoJSONData(data, sourceLabel) {
+  if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
+    throw new Error('Invalid GeoJSON FeatureCollection.');
+  }
+  allFeatures = data.features.filter(f => f.geometry);
+  const counts = {};
+  allFeatures.forEach(f => counts[layerOf(f)] = (counts[layerOf(f)] || 0) + 1);
+
+  $('fileInfo').textContent =
+    `Loaded ${sourceLabel}: ${allFeatures.length} features — ` +
+    `${counts.sanitation_beat || 0} sanitation beats, ` +
+    `${counts.loader_rickshaw_beat || 0} loader beats, ` +
+    `${counts.attendance_point || 0} attendance points, ` +
+    `${counts.tehsil_boundary || 0} tehsil boundary.`;
+
+  $('locateBtn').disabled = false;
+  $('watchBtn').disabled = false;
+  $('inspectBtn').disabled = false;
+
+  redrawLayers();
+  const bounds = L.geoJSON(data).getBounds();
+  if (bounds.isValid()) map.fitBounds(bounds, { padding: [12, 12] });
+  status('GeoJSON loaded automatically. Tap “Find my current location” or tap the map.', 'good');
+}
+
+async function autoLoadGeoJSON() {
+  try {
+    const res = await fetch(DEFAULT_GEOJSON_PATH, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    loadGeoJSONData(data, 'Operationap beat plan Shahpur.geojson');
+  } catch (err) {
+    $('fileInfo').textContent = 'Could not auto-load operational-beats-shahpur.geojson. Use manual upload below.';
+    status('Auto-load failed (' + err.message + '). Upload GeoJSON manually or verify file path in GitHub.', 'warn');
+  }
+}
+
+$('geoFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    loadGeoJSONData(data, file.name);
+  } catch (err) {
+    status('GeoJSON error: ' + err.message, 'bad');
+  }
+});
+
+checkIds.forEach(id => $(id).addEventListener('change', () => {
+  syncCardVisibility();
+  redrawLayers();
+}));
+
+$('locateBtn').addEventListener('click', locate);
+
+$('watchBtn').addEventListener('click', () => {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    $('watchBtn').textContent = 'Start live tracking';
+    status('Live tracking stopped.');
+    return;
+  }
+  if (!navigator.geolocation) return status('GPS is not supported.', 'bad');
+  watchId = navigator.geolocation.watchPosition(
+    p => updateResults(p, false),
+    geoError,
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 }
+  );
+  $('watchBtn').textContent = 'Stop live tracking';
+  status('Live tracking started.', 'good');
+});
+
+$('inspectBtn').addEventListener('click', () => {
+  inspectMode = !inspectMode;
+  $('inspectBtn').textContent = `Tap map to inspect: ${inspectMode ? 'ON' : 'OFF'}`;
+  $('inspectBtn').classList.toggle('active-mode', inspectMode);
+  status(
+    inspectMode
+      ? 'Tap anywhere on the map to check beats and nearest attendance point.'
+      : 'Map tap inspection turned off.',
+    inspectMode ? 'good' : 'warn'
+  );
+});
+
+map.on('click', e => {
+  if (!inspectMode || !allFeatures.length) return;
+  updateResults({
+    coords: { latitude: e.latlng.lat, longitude: e.latlng.lng, accuracy: 0 },
+    isSimulated: true
+  }, false);
+});
+
+syncCardVisibility();
+autoLoadGeoJSON();
+</script>
+</body>
+</html>
